@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NodeCluster OS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: #f8fafc; }
+        .glass-panel { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        textarea { font-family: 'Fira Code', monospace; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-10 px-4">
+
+    <div class="max-w-4xl w-full text-center mb-8">
+        <h1 class="text-4xl font-bold mb-2 text-blue-400"><i class="fas fa-network-wired mr-3"></i>NodeCluster OS</h1>
+        <p class="text-slate-400">Распределенная виртуальная машина и файловая система</p>
+        <div class="mt-4 inline-block bg-slate-800 px-4 py-2 rounded-full border border-slate-700 text-sm">
+            <span class="text-green-400"><i class="fas fa-circle text-xs mr-2 animate-pulse"></i>В сети узлов: <span id="worker-count" class="font-bold">0</span></span>
+        </div>
+    </div>
+
+    <!-- Выбор режима -->
+    <div id="mode-selector" class="flex gap-4 mb-8">
+        <button onclick="startWorkerMode()" class="px-6 py-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-semibold transition-all">
+            <i class="fas fa-microchip mr-2"></i> Стать узлом (Процессор + Диск)
+        </button>
+        <button onclick="startClientMode()" class="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 rounded-lg font-semibold transition-all">
+            <i class="fas fa-desktop mr-2"></i> Открыть панель управления
+        </button>
+    </div>
+
+    <!-- РЕЖИМ УЗЛА (WORKER) -->
+    <div id="worker-panel" class="hidden glass-panel rounded-2xl p-8 w-full max-w-2xl text-center">
+        <div class="text-6xl text-indigo-400 mb-4"><i class="fas fa-server"></i></div>
+        <h2 class="text-2xl font-bold mb-2">Узел активен</h2>
+        <p class="text-slate-400 mb-6">Ваш процессор и память диска используются кластером.</p>
+        
+        <div class="grid grid-cols-2 gap-4 text-left mb-6">
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <div class="text-slate-400 text-sm"><i class="fas fa-microchip mr-1"></i> Выполнено задач</div>
+                <div id="worker-tasks-done" class="text-lg font-semibold text-blue-400">0</div>
+            </div>
+            <div class="bg-slate-800 p-4 rounded-xl border border-slate-700">
+                <div class="text-slate-400 text-sm"><i class="fas fa-hdd mr-1"></i> Сохранено чанков на диск</div>
+                <div id="worker-chunks-stored" class="text-lg font-semibold text-green-400">0</div>
+            </div>
+        </div>
+        
+        <div id="worker-log" class="text-xs text-slate-500 font-mono text-left bg-black/50 p-4 rounded-lg h-32 overflow-y-auto">
+            [Система] Инициализация среды...
+        </div>
+    </div>
+
+    <!-- РЕЖИМ КЛИЕНТА (MASTER) -->
+    <div id="client-panel" class="hidden glass-panel rounded-2xl p-8 w-full max-w-4xl">
+        <div class="flex border-b border-slate-700 mb-6">
+            <button onclick="switchTab('vm')" id="tab-vm" class="px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold"><i class="fas fa-terminal mr-2"></i>Виртуальная Машина</button>
+            <button onclick="switchTab('dfs')" id="tab-dfs" class="px-4 py-2 text-slate-400 hover:text-white font-semibold"><i class="fas fa-cloud-upload-alt mr-2"></i>Распределенный Диск</button>
+        </div>
+
+        <!-- Вкладка: ВМ -->
+        <div id="view-vm">
+            <p class="text-slate-400 text-sm mb-4">Напишите JavaScript код, который выполнится на всех устройствах. Переменная <code>data</code> содержит входные данные.</p>
+            <div class="mb-4">
+                <label class="block text-slate-400 text-sm mb-1">Код (тело функции):</label>
+                <textarea id="vm-code" rows="5" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-4 text-green-400 focus:outline-none">
+// Пример: Инвертирование строки на разных устройствах
+return data.split('').reverse().join('');</textarea>
+            </div>
+            <div class="mb-6">
+                <label class="block text-slate-400 text-sm mb-1">Данные для распределения (JSON массив):</label>
+                <textarea id="vm-data" rows="3" class="w-full bg-slate-900 border border-slate-600 rounded-lg p-4 text-yellow-400 focus:outline-none">["Привет кластер", "Мощность браузеров", "Распределенные вычисления"]</textarea>
+            </div>
+            <button onclick="runVM()" class="px-6 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg font-semibold mb-4"><i class="fas fa-play mr-2"></i>Запустить в кластере</button>
+            
+            <div id="vm-progress" class="hidden mb-4">
+                <div class="w-full bg-slate-800 rounded-full h-2"><div id="vm-bar" class="bg-blue-500 h-2 rounded-full" style="width: 0%;"></div></div>
+            </div>
+            <div class="bg-black/50 p-4 rounded-lg border border-slate-700 h-40 overflow-y-auto font-mono text-sm" id="vm-output">
+                > Ожидание команд...
+            </div>
+        </div>
+
+        <!-- Вкладка: Диск (DFS) -->
+        <div id="view-dfs" class="hidden">
+            <p class="text-slate-400 text-sm mb-4">Загрузите файл. Он будет разрезан на части и сохранен в памяти (IndexedDB) других устройств.</p>
+            
+            <div class="flex gap-4 mb-6">
+                <input type="file" id="file-input" class="block w-full text-sm text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
+                <button onclick="uploadToDFS()" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-semibold whitespace-nowrap"><i class="fas fa-upload mr-2"></i>Загрузить</button>
+            </div>
+
+            <div id="dfs-progress" class="hidden mb-6">
+                <div class="text-xs text-slate-400 mb-1" id="dfs-status-text">Загрузка...</div>
+                <div class="w-full bg-slate-800 rounded-full h-2"><div id="dfs-bar" class="bg-indigo-500 h-2 rounded-full" style="width: 0%;"></div></div>
+            </div>
+
+            <h3 class="font-bold text-lg mb-3">Файлы в кластере:</h3>
+            <div class="bg-slate-800 rounded-lg border border-slate-700 overflow-hidden">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-700/50"><tr><th class="p-3">Имя файла</th><th class="p-3">Размер</th><th class="p-3">Действие</th></tr></thead>
+                    <tbody id="dfs-file-list"><tr><td colspan="3" class="p-4 text-center text-slate-500">Пусто</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const socket = io();
+        let workerTasksDone = 0;
+        let workerChunksStored = 0;
+
+        socket.on('stats_update', (data) => document.getElementById('worker-count').innerText = data.workerCount);
+
+        // ==========================================
+        // БАЗА ДАННЫХ ДЛЯ ХРАНЕНИЯ ЧАНКОВ (IndexedDB)
+        // ==========================================
+        let db;
+        const request = indexedDB.open("ClusterDrive", 1);
+        request.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('chunks')) {
+                db.createObjectStore('chunks', { keyPath: 'id' }); // id = fileId_chunkIndex
+            }
+        };
+        request.onsuccess = (e) => db = e.target.result;
+
+        function logWorker(msg) {
+            const el = document.getElementById('worker-log');
+            el.innerHTML += `<br><span class="text-slate-400">[${new Date().toLocaleTimeString()}]</span> ${msg}`;
+            el.scrollTop = el.scrollHeight;
+        }
+
+        // ==========================================
+        // РЕЖИМ УЗЛА (WORKER)
+        // ==========================================
+        function startWorkerMode() {
+            document.getElementById('mode-selector').classList.add('hidden');
+            document.getElementById('worker-panel').classList.remove('hidden');
+            socket.emit('register_worker');
+            logWorker('Система готова к вычислениям и хранению данных.');
+        }
+
+        // 1. Выполнение произвольного кода (Песочница)
+        socket.on('execute_vm_task', (task) => {
+            logWorker(`Получена задача ВМ: обработка данных.`);
+            try {
+                // Создаем изолированную функцию из переданного кода
+                const sandboxFunc = new Function('data', task.code);
+                const result = sandboxFunc(task.data);
+                socket.emit('vm_task_result', { jobId: task.jobId, taskId: task.taskId, result });
+                workerTasksDone++;
+                document.getElementById('worker-tasks-done').innerText = workerTasksDone;
+            } catch (err) {
+                socket.emit('vm_task_result', { jobId: task.jobId, taskId: task.taskId, error: err.message });
+            }
+        });
+
+        // 2. Сохранение куска файла на диск (IndexedDB)
+        socket.on('store_file_chunk', (data) => {
+            const tx = db.transaction('chunks', 'readwrite');
+            const store = tx.objectStore('chunks');
+            store.put({ id: `${data.fileId}_${data.chunkIndex}`, data: data.chunkData });
+            
+            tx.oncomplete = () => {
+                workerChunksStored++;
+                document.getElementById('worker-chunks-stored').innerText = workerChunksStored;
+                logWorker(`Сохранен чанк диска [${data.chunkIndex}]`);
+            };
+        });
+
+        // 3. Отдача куска файла обратно клиенту
+        socket.on('retrieve_file_chunk', (data) => {
+            const tx = db.transaction('chunks', 'readonly');
+            const store = tx.objectStore('chunks');
+            const req = store.get(`${data.fileId}_${data.chunkIndex}`);
+            
+            req.onsuccess = () => {
+                if (req.result) {
+                    logWorker(`Отправка чанка [${data.chunkIndex}] клиенту.`);
+                    socket.emit('return_file_chunk', {
+                        clientId: data.clientId,
+                        fileId: data.fileId,
+                        chunkIndex: data.chunkIndex,
+                        chunkData: req.result.data
+                    });
+                }
+            };
+        });
+
+        // ==========================================
+        // РЕЖИМ КЛИЕНТА (MASTER)
+        // ==========================================
+        function startClientMode() {
+            document.getElementById('mode-selector').classList.add('hidden');
+            document.getElementById('client-panel').classList.remove('hidden');
+        }
+
+        function switchTab(tab) {
+            document.getElementById('view-vm').classList.toggle('hidden', tab !== 'vm');
+            document.getElementById('view-dfs').classList.toggle('hidden', tab !== 'dfs');
+            document.getElementById('tab-vm').className = tab === 'vm' ? "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold" : "px-4 py-2 text-slate-400 hover:text-white font-semibold";
+            document.getElementById('tab-dfs').className = tab === 'dfs' ? "px-4 py-2 text-blue-400 border-b-2 border-blue-400 font-semibold" : "px-4 py-2 text-slate-400 hover:text-white font-semibold";
+        }
+
+        // --- ЛОГИКА ВМ ---
+        function runVM() {
+            const code = document.getElementById('vm-code').value;
+            let dataset;
+            try { dataset = JSON.parse(document.getElementById('vm-data').value); } 
+            catch { return alert("Данные должны быть валидным JSON массивом!"); }
+
+            document.getElementById('vm-progress').classList.remove('hidden');
+            document.getElementById('vm-output').innerHTML = `> Отправка кода (${dataset.length} задач) в кластер...\n`;
+            socket.emit('submit_vm_job', { code, dataset });
+        }
+
+        socket.on('vm_job_progress', (data) => {
+            document.getElementById('vm-bar').style.width = `${data.progress}%`;
+        });
+
+        socket.on('vm_job_complete', (data) => {
+            let out = `> Вычисление завершено за ${data.time} сек!\n> Результаты:\n`;
+            data.results.forEach(r => {
+                out += r.error ? `Ошибка: ${r.error}\n` : `Успех: ${JSON.stringify(r.result)}\n`;
+            });
+            document.getElementById('vm-output').innerHTML += out;
+        });
+
+        // --- ЛОГИКА ДИСКА (DFS) ---
+        const CHUNK_SIZE = 500 * 1024; // 500 KB на один чанк
+        let downloadBuffer = {};
+
+        function uploadToDFS() {
+            const fileInput = document.getElementById('file-input');
+            if (!fileInput.files.length) return alert('Выберите файл');
+            const file = fileInput.files[0];
+            const fileId = `file_${Date.now()}`;
+            
+            document.getElementById('dfs-progress').classList.remove('hidden');
+            document.getElementById('dfs-status-text').innerText = `Разбиение файла ${file.name}...`;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const base64Data = e.target.result;
+                const totalChunks = Math.ceil(base64Data.length / CHUNK_SIZE);
+                
+                for (let i = 0; i < totalChunks; i++) {
+                    const chunkData = base64Data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+                    socket.emit('upload_chunk', {
+                        fileId, fileName: file.name, fileType: file.type, fileSize: file.size,
+                        chunkIndex: i, totalChunks, chunkData
+                    });
+                }
+            };
+            reader.readAsDataURL(file); // Для простоты демо читаем как base64
+        }
+
+        socket.on('chunk_uploaded', (data) => {
+            const pct = Math.round(((data.chunkIndex + 1) / data.totalChunks) * 100);
+            document.getElementById('dfs-bar').style.width = `${pct}%`;
+            document.getElementById('dfs-status-text').innerText = `Распределение чанков по кластеру: ${pct}%`;
+        });
+
+        socket.on('file_upload_complete', () => {
+            document.getElementById('dfs-status-text').innerText = `Файл успешно распределен по устройствам!`;
+            setTimeout(() => document.getElementById('dfs-progress').classList.add('hidden'), 3000);
+        });
+
+        socket.on('dfs_update', (files) => {
+            const tbody = document.getElementById('dfs-file-list');
+            tbody.innerHTML = '';
+            files.forEach(f => {
+                const sizeMb = (f.size / (1024 * 1024)).toFixed(2);
+                tbody.innerHTML += `
+                    <tr class="border-t border-slate-700">
+                        <td class="p-3 text-white">${f.name}</td>
+                        <td class="p-3">${sizeMb} MB</td>
+                        <td class="p-3"><button onclick="downloadFile('${f.id}')" class="text-blue-400 hover:text-blue-300 underline">Скачать из сети</button></td>
+                    </tr>`;
+            });
+        });
+
+        function downloadFile(fileId) {
+            downloadBuffer[fileId] = { chunks: {}, received: 0 };
+            socket.emit('request_file', fileId);
+            alert('Сборка файла с устройств начата...');
+        }
+
+        socket.on('file_download_start', (data) => {
+            downloadBuffer[data.fileId].info = data;
+        });
+
+        socket.on('file_chunk_received', (data) => {
+            const buf = downloadBuffer[data.fileId];
+            buf.chunks[data.chunkIndex] = data.chunkData;
+            buf.received++;
+
+            if (buf.received === buf.info.totalChunks) {
+                // Все куски собраны, склеиваем файл
+                let fullData = '';
+                for (let i = 0; i < buf.info.totalChunks; i++) {
+                    fullData += buf.chunks[i];
+                }
+                
+                // Скачиваем файл пользователю
+                const a = document.createElement('a');
+                a.href = fullData;
+                a.download = buf.info.name;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                delete downloadBuffer[data.fileId];
+            }
+        });
+
+        socket.on('dfs_error', (data) => alert('Ошибка DFS: ' + data.message));
+
+    </script>
+</body>
+</html>
